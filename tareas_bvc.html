@@ -429,17 +429,60 @@ const SEED_ESCUADRAS = [
 
 // Aspirantes con legajo provisorio (Listado Personal, Numerarios Cuartel Central)
 const ASPIRANTES_PROVISORIOS = [
-  {lp:"30/0001", name:"Gomez, Luz Maiara"},
-  {lp:"30/0002", name:"Nuttini, Bruno Damian"},
   {lp:"30/0003", name:"Pia, Micaela Rocio"},
   {lp:"30/0004", name:"Garcia, Salvador"},
   {lp:"30/0005", name:"Quiroga, Nazareno Luis"},
-  {lp:"30/0006", name:"Olea, Gloria Elizabeth"},
-  {lp:"30/0007", name:"Orellano, Silvia Marianela"},
-  {lp:"30/0008", name:"Trejo, Aixa Yazmin"},
-  {lp:"30/0009", name:"Serrano Javorsky, Amor Ayelen"},
-  {lp:"30/0010", name:"Santiago, Rodolfo Anibal"}
+  {lp:"30/0006", name:"Olea, Gloria Elizabeth"}
 ];
+
+// Promociones de aspirantes a Bombero y altas nuevas (Parte de Asistencia, diciembre 2026).
+// prov = legajo provisorio que tenían como aspirantes (si tenían).
+const PROMOCIONES = [
+  {lp:"30/0392", prov:null,      name:"Kapp, Julian",                  grado:"Auxiliar"},
+  {lp:"30/0393", prov:"30/0010", name:"Santiago, Rodolfo Anibal",      grado:"Bombero"},
+  {lp:"30/0394", prov:"30/0008", name:"Trejo, Aixa Jazmin",            grado:"Bombero"},
+  {lp:"30/0395", prov:"30/0007", name:"Orellano, Silvia Marianela",    grado:"Bombero"},
+  {lp:"30/0396", prov:"30/0009", name:"Serrano Javorsky, Amor Ayelen", grado:"Bombero"},
+  {lp:"30/0191", prov:null,      name:"Lavandera, Cristian Damian",    grado:"Bombero"},
+  {lp:"30/0397", prov:"30/0001", name:"Gomez, Luz Maiara",             grado:"Bombero"},
+  {lp:"30/0398", prov:"30/0002", name:"Nuttini, Bruno Damian",         grado:"Bombero"}
+];
+// Aplica PROMOCIONES sobre la lista del padrón. Conserva el nombre guardado de cada persona
+// (las guardias la identifican por nombre). Si quedó un duplicado con el legajo provisorio,
+// lo quita. Idempotente: devuelve 0 si no hay nada que cambiar.
+function aplicarPromociones(list, lpNum, apellido1, nombres){
+  const lpDe = p => (p.lp !== undefined && p.lp !== null && p.lp !== "") ? p.lp : (p.legajo !== undefined ? p.legajo : null);
+  const setLp = (p, v) => { if(p.legajo !== undefined && p.lp === undefined) p.legajo = v; else p.lp = v; };
+  let cambios = 0;
+  PROMOCIONES.forEach(a => {
+    const real = lpNum(a.lp), prov = a.prov ? lpNum(a.prov) : null;
+    const conReal = list.filter(p => lpNum(lpDe(p)) === real);
+    const conProv = prov == null ? [] : list.filter(p => lpNum(lpDe(p)) === prov);
+    let destino = null;
+    if(conReal.length){
+      destino = conReal[0];
+      conProv.forEach(d => { const i = list.indexOf(d); if(i >= 0){ list.splice(i, 1); cambios++; } });
+    } else if(conProv.length){
+      destino = conProv[0]; setLp(destino, a.lp); cambios++;
+      conProv.slice(1).forEach(d => { const i = list.indexOf(d); if(i >= 0){ list.splice(i, 1); cambios++; } });
+    } else {
+      let cand = list.filter(p => lpNum(lpDe(p)) == null && apellido1(p.name) === apellido1(a.name));
+      if(cand.length > 1){
+        const nomA = nombres(a.name);
+        const porNombre = cand.filter(p => nombres(p.name).some(x => nomA.includes(x)));
+        const asp = cand.filter(p => !p.grado || /aspirante/i.test(p.grado));
+        const soloApellido = asp.filter(p => !String(p.name).includes(","));
+        cand = porNombre.length ? porNombre : (soloApellido.length ? soloApellido : (asp.length ? asp : cand));
+      }
+      if(cand.length){ destino = cand[0]; setLp(destino, a.lp); }
+      else { destino = {name:a.name, lp:a.lp, grado:a.grado}; list.push(destino); }
+      cambios++;
+    }
+    if(destino.grado !== a.grado){ destino.grado = a.grado; cambios++; }
+  });
+  return cambios;
+}
+
 
 const ESTADOS = {
   pendiente:  {l:"En curso",   c:"amarillo"},
@@ -615,7 +658,7 @@ async function sincronizarAspirantes(){
     if(!snap.exists) return 0;
     const list = (snap.data().list || []).map(p => typeof p === "string" ? {name:p, lp:null, grado:""} : Object.assign({}, p));
     const lpDe = p => (p.lp !== undefined && p.lp !== null && p.lp !== "") ? p.lp : (p.legajo !== undefined ? p.legajo : null);
-    let cambios = 0;
+    let cambios = aplicarPromociones(list, lpNum, apellido1, nombres);
     ASPIRANTES_PROVISORIOS.forEach(a => {
       const n = lpNum(a.lp);
       if(list.some(p => lpNum(lpDe(p)) === n)) return;
@@ -650,7 +693,7 @@ async function cargarPadron(){
   try{
     try{
       const c = await sincronizarAspirantes();
-      if(c){ console.log("Aspirantes actualizados en el padrón:", c); setTimeout(() => toast("Padrón actualizado: " + c + " aspirante" + (c > 1 ? "s" : "") + " con legajo provisorio"), 400); }
+      if(c){ console.log("Aspirantes actualizados en el padrón:", c); setTimeout(() => toast("Padrón actualizado: " + c + " cambio" + (c > 1 ? "s" : "") + " en el padrón"), 400); }
     }catch(e){
       console.warn("No se pudo sincronizar aspirantes", e);
       setTimeout(() => toast("No se pudieron cargar los legajos de aspirantes: " + (e && e.code ? e.code : "error de conexión")), 400);
